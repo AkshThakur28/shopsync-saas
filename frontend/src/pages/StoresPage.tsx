@@ -134,6 +134,7 @@ export function StoresPage() {
       }
     } catch (err) {
       setSyncingStoreId(null);
+      void reload();
       addToast({
         variant: 'error',
         title: 'Sync failed',

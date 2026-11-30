@@ -113,6 +113,8 @@ async def exchange_code_for_token(shop: str, code: str) -> Dict[str, str]:
             raise ShopifyOAuthError(f"Token exchange failed (HTTP {resp.status_code})")
         data = resp.json()
     except (httpx.HTTPError, ValueError) as exc:
+        if isinstance(exc, httpx.TransportError):
+            logger.error(f"Token exchange connection error: {exc}")
         raise ShopifyOAuthError(f"Token exchange failed: {exc.__class__.__name__}") from exc
 
     access_token = data.get("access_token")

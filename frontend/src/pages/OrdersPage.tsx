@@ -1,7 +1,12 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Search, ShoppingCart } from 'lucide-react';
-import { EmptyState, ErrorState, TableSkeleton } from '../components/DataStates';
+import {
+  DisconnectedStoreNotice,
+  EmptyState,
+  ErrorState,
+  TableSkeleton,
+} from '../components/DataStates';
 import { SlideOver } from '../components/Modal';
 import { Pagination } from '../components/Pagination';
 import { StatusLabel } from '../components/StatusLabel';
@@ -11,7 +16,7 @@ import { ordersService } from '../services/orders.service';
 import { storesService } from '../services/stores.service';
 import type { Order, OrderFulfillmentStatus, OrderPaymentStatus } from '../types';
 import { formatCurrency, formatDateTime, formatNumber } from '../utils/format';
-import { withStoreName } from '../utils/stores';
+import { storeLabel, withStoreName } from '../utils/stores';
 
 export function OrdersPage() {
   const { dataMode, setDataMode } = useAuth();
@@ -157,14 +162,16 @@ export function OrdersPage() {
           aria-label="Filter by store"
           className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 focus:border-teal-600 focus:outline-none sm:col-span-2 lg:w-auto"
         >
-          <option value="ALL">All stores</option>
+          <option value="ALL">All connected stores</option>
           {(stores || []).map((s) => (
             <option key={s.id} value={s.id}>
-              {s.name}
+              {storeLabel(s)}
             </option>
           ))}
         </select>
       </div>
+
+      <DisconnectedStoreNotice stores={stores} storeId={storeId} />
 
       {error ? (
         <ErrorState

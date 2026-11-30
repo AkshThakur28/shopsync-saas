@@ -2,6 +2,7 @@ from typing import Any, Generic, List, Optional, Type, TypeVar
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.base import Base
+from app.models.store import ShopifyStore
 
 ModelType = TypeVar("ModelType", bound=Base)
 
@@ -41,6 +42,20 @@ class TenantScopedRepository(BaseRepository[ModelType]):
         if not tenant_id:
             raise ValueError("TenantScopedRepository requires a valid non-empty tenant_id")
         self.tenant_id = tenant_id
+
+    def store_filter(self, store_id: Optional[str] = None) -> Any:
+        """
+        Condition for records that belong to a store: one store if it is named, even
+        a disconnected one (its history is kept), otherwise connected stores only.
+        """
+        if store_id:
+            return self.model.store_id == store_id.strip()
+        return self.model.store_id.in_(
+            select(ShopifyStore.id).where(
+                ShopifyStore.tenant_id == self.tenant_id,
+                ShopifyStore.is_active.is_(True),
+            )
+        )
 
     async def get_by_id(self, id: str) -> Optional[ModelType]:
         stmt = select(self.model).where(

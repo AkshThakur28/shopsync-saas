@@ -26,7 +26,7 @@ async def list_orders(
     search: Optional[str] = Query(None, description="Search by order number or customer email"),
     status: Optional[str] = Query(None, description="Financial status (e.g. PAID, PENDING)"),
     fulfillment_status: Optional[str] = Query(None, description="Fulfillment status (e.g. FULFILLED, UNFULFILLED)"),
-    store_id: Optional[str] = Query(None, description="Filter by store ID"),
+    store_id: Optional[str] = Query(None, description="One store, also a disconnected one. Default: connected stores only"),
     tenant_id: str = Depends(get_current_tenant_id),
     session: AsyncSession = Depends(get_db),
 ) -> PaginatedResponse[OrderResponse]:
@@ -47,8 +47,7 @@ async def list_orders(
         filters.append(
             func.upper(Order.fulfillment_status) == fulfillment_status.strip().upper()
         )
-    if store_id:
-        filters.append(Order.store_id == store_id.strip())
+    filters.append(repo.store_filter(store_id))
 
     skip = (page - 1) * page_size
     items = await repo.list(

@@ -54,10 +54,10 @@ class OrderRepository(TenantScopedRepository[Order]):
             return await self.create(**clean)
 
     async def get_revenue_by_currency(self) -> List[Tuple[str, int, Decimal]]:
-        """(currency, order count, gross total), busiest currency first."""
+        """(currency, order count, gross total) of connected stores, busiest first."""
         stmt = (
             select(Order.currency, func.count(Order.id), func.sum(Order.total_price))
-            .where(Order.tenant_id == self.tenant_id)
+            .where(Order.tenant_id == self.tenant_id, self.store_filter())
             .group_by(Order.currency)
             .order_by(func.count(Order.id).desc(), Order.currency)
         )
@@ -67,11 +67,12 @@ class OrderRepository(TenantScopedRepository[Order]):
     async def get_daily_totals(
         self, since: str, currency: str
     ) -> Dict[str, Tuple[int, Decimal]]:
-        """Orders and gross sales per UTC day (YYYY-MM-DD) from `since` onwards."""
+        """Orders and sales of connected stores per UTC day (YYYY-MM-DD) since `since`."""
         days = (
             select(PLACED_ON.label("day"), Order.total_price)
             .where(
                 Order.tenant_id == self.tenant_id,
+                self.store_filter(),
                 Order.currency == currency,
                 PLACED_ON >= since,
             )

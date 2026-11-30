@@ -26,7 +26,7 @@ async def list_customers(
     search: Optional[str] = Query(None, description="Search by name or email"),
     min_orders: Optional[int] = Query(None, ge=0, description="Minimum order count (e.g. 3)"),
     min_spent: Optional[Decimal] = Query(None, ge=0, description="Minimum nominal total spent, compared without currency conversion"),
-    store_id: Optional[str] = Query(None, description="Filter by store ID"),
+    store_id: Optional[str] = Query(None, description="One store, also a disconnected one. Default: connected stores only"),
     tenant_id: str = Depends(get_current_tenant_id),
     session: AsyncSession = Depends(get_db),
 ) -> PaginatedResponse[CustomerResponse]:
@@ -44,8 +44,7 @@ async def list_customers(
         filters.append(Customer.orders_count >= min_orders)
     if min_spent is not None:
         filters.append(Customer.total_spent >= min_spent)
-    if store_id:
-        filters.append(Customer.store_id == store_id.strip())
+    filters.append(repo.store_filter(store_id))
 
     skip = (page - 1) * page_size
     items = await repo.list(skip=skip, limit=page_size, filters=filters)

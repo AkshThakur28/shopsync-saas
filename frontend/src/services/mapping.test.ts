@@ -166,3 +166,25 @@ test('syncing all stores starts every connected store and skips disconnected one
     }
   );
 });
+
+test('runs of disconnected stores are kept as historical and left out of the summary', async () => {
+  const rows = [
+    { ...syncRow('old', 'FAILED'), store_id: 'b', resource_type: 'PRODUCTS', items_synced: 99 },
+    { ...syncRow('new', 'SUCCESS'), store_id: 'a', resource_type: 'PRODUCTS', items_synced: 5 },
+  ];
+  const routes = {
+    '/sync/history': { items: rows, total: 2, page: 1, page_size: 20, total_pages: 1 },
+    '/stores': [store('a'), store('b', false)],
+    '/sync/stores/b/status': rows[0],
+  };
+  const all = await withApi(routes, () => syncService.getSyncOverview('api'));
+  assert.deepEqual(
+    all.history.map((j) => [j.id, j.isHistorical]),
+    [['old', true], ['new', false]]
+  );
+  assert.match(all.history[0].storeName, /\(Disconnected\)$/);
+  assert.deepEqual([all.resources[0].status, all.resources[0].recordsSynced], ['SUCCEEDED', 5]);
+
+  const selected = await withApi(routes, () => syncService.getSyncOverview('api', 'b'));
+  assert.equal(selected.resources[0].recordsSynced, 99);
+});

@@ -25,7 +25,7 @@ async def list_products(
     search: Optional[str] = Query(None, description="Search by title or vendor"),
     vendor: Optional[str] = Query(None),
     status: Optional[str] = Query(None),
-    store_id: Optional[str] = Query(None, description="Filter by store ID"),
+    store_id: Optional[str] = Query(None, description="One store, also a disconnected one. Default: connected stores only"),
     tenant_id: str = Depends(get_current_tenant_id),
     session: AsyncSession = Depends(get_db),
 ) -> PaginatedResponse[ProductResponse]:
@@ -42,8 +42,7 @@ async def list_products(
         filters.append(Product.vendor.icontains(vendor.strip(), autoescape=True))
     if status:
         filters.append(func.upper(Product.status) == status.strip().upper())
-    if store_id:
-        filters.append(Product.store_id == store_id.strip())
+    filters.append(repo.store_filter(store_id))
 
     skip = (page - 1) * page_size
     items = await repo.list(skip=skip, limit=page_size, filters=filters)

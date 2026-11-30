@@ -6,6 +6,8 @@ import type {
   SyncResourceType,
 } from '../types';
 import { isRetryable, mapSyncStatus } from '../utils/sync';
+import { storeLabel } from '../utils/stores';
+import { isStoreConnected } from '../utils/syncAvailability';
 import { apiClient } from './api';
 import { storesService } from './stores.service';
 
@@ -114,16 +116,18 @@ export const syncService = {
       storesService.listStores('api'),
     ]);
 
-    const storeMap = new Map(stores.map((s) => [s.id, s.name]));
+    const storeMap = new Map(stores.map((s) => [s.id, storeLabel(s)]));
+    const disconnectedIds = new Set(stores.filter((s) => !isStoreConnected(s)).map((s) => s.id));
 
     let filteredItems = historyRes.items || [];
     if (storeId && storeId !== 'ALL') {
       filteredItems = filteredItems.filter((i) => i.store_id === storeId);
     }
 
-    const history: SyncJob[] = filteredItems.map((s) =>
-      mapBackendSyncStatusToJob(s, storeMap.get(s.store_id) || 'Connected Store')
-    );
+    const history: SyncJob[] = filteredItems.map((s) => ({
+      ...mapBackendSyncStatusToJob(s, storeMap.get(s.store_id) || 'Connected Store'),
+      isHistorical: disconnectedIds.has(s.store_id),
+    }));
 
     // If storeId is provided and store status endpoint exists, check latest store status
     if (storeId && storeId !== 'ALL') {
@@ -132,12 +136,13 @@ export const syncService = {
           `/sync/stores/${encodeURIComponent(storeId)}/status`
         );
         if (latestStatus && !history.some((h) => h.id === latestStatus.sync_id)) {
-          history.unshift(
-            mapBackendSyncStatusToJob(
+          history.unshift({
+            ...mapBackendSyncStatusToJob(
               latestStatus,
               storeMap.get(latestStatus.store_id) || 'Connected Store'
-            )
-          );
+            ),
+            isHistorical: disconnectedIds.has(latestStatus.store_id),
+          });
         }
       } catch {
         // No sync yet or failed lookup
@@ -153,16 +158,18 @@ export const syncService = {
             ? targetStore.ordersCount
             : targetStore.customersCount;
       }
-      return stores.reduce(
+      return stores.filter(isStoreConnected).reduce(
         (sum, s) =>
           sum + (res === 'PRODUCTS' ? s.productsCount : res === 'ORDERS' ? s.ordersCount : s.customersCount),
         0
       );
     };
 
+    // Without a selected store, the summary describes connected stores only.
+    const summarized = targetStore ? history : history.filter((j) => !j.isHistorical);
     const latestFor = (res: 'PRODUCTS' | 'ORDERS' | 'CUSTOMERS'): SyncResourceSummary => {
-      const specificMatch = history.find((j) => j.resource === res);
-      const allMatch = history.find((j) => j.resource === 'ALL');
+      const specificMatch = summarized.find((j) => j.resource === res);
+      const allMatch = summarized.find((j) => j.resource === 'ALL');
       const match = specificMatch || allMatch;
 
       // Select resource-specific sync count, or actual store entity count if only an ALL log exists

@@ -12,7 +12,7 @@ Setup is described in [README.md](README.md).
 | Level | Tool | Focus |
 |---|---|---|
 | Backend | pytest, against a real PostgreSQL | API behaviour, isolation, roles, synchronization, security |
-| Frontend | Node test runner | Data mapping, error handling, permissions, validation |
+| Frontend | Node test runner | Data mapping, error handling, permissions, validation, synchronization controls |
 | Interface | [Manual walkthrough](#4-manual-walkthrough) | Complete flows in the browser |
 
 Shopify and SMTP are replaced by mocks. No test contacts an external service. There are no automated browser tests.
@@ -23,7 +23,7 @@ Shopify and SMTP are replaced by mocks. No test contacts an external service. Th
 |---|---|
 | `test_rls` | Unfiltered queries and cross-tenant writes are stopped by the database; the tenant context survives commits; every tenant table is covered |
 | `test_tenant_isolation` | Cross-tenant requests through the API return 404 or nothing |
-| `test_hardening` | Removed members and suspended tenants; privilege escalation; the OAuth callback; partial and concurrent synchronization; metrics, ordering and pagination; handling of secrets |
+| `test_hardening` | Removed members and suspended tenants; privilege escalation; the OAuth callback; partial and concurrent synchronization; connected and disconnected stores; metrics, ordering and pagination; handling of secrets |
 | `test_shopify_client` | Throttling, `Retry-After`, backoff, limited retries, permanent errors, cursor pagination |
 | `test_shopify_oauth` | Domain validation, state, HMAC, token encryption |
 | `test_sync` | Idempotency, type normalization, failures, history, counts |
@@ -38,9 +38,10 @@ Shopify and SMTP are replaced by mocks. No test contacts an external service. Th
 |---|---|
 | `api` | Error parsing, session expiry |
 | `filters` | Query parameters sent to the API |
-| `mapping` | API responses become interface data; no invented values; failures are shown |
+| `mapping` | API responses become interface data; no invented values; failures are shown; runs of disconnected stores are marked historical |
 | `permissions` | Role rules |
 | `validation` | Form and domain validation |
+| `SyncControls` | Rendered buttons and message with and without a connected store; disconnecting and reconnecting keeps data and history; labels and notice of disconnected stores |
 
 ## 2. Development and test databases
 
@@ -85,12 +86,12 @@ pytest -k "invitation" -v                 # tests whose name matches
 
 ```bash
 cd frontend
-npm test                                  # unit tests
+npm test                                  # unit and component render tests
 npm run lint                              # TypeScript check
 npm run build                             # production build
 ```
 
-Expected at the time of writing: 98 backend and 26 frontend tests pass, with no type errors. The build reports a bundle-size notice, which does not affect the application.
+Expected at the time of writing: 104 backend and 37 frontend tests pass, with no type errors. The build reports two notices, about bundle size and a Vite configuration feature, which do not affect the application.
 
 ## 4. Manual walkthrough
 
@@ -115,7 +116,7 @@ The walkthrough creates accounts in your development database. Use fictional add
 | 6 | Stores → Connect Shopify → demo sandbox store | Store listed as Connected, never synced |
 | 7 | Click Sync, open Synchronization | Run changes from Running to Succeeded without reloading; 3 products, 3 orders, 2 customers |
 | 8 | Sync again | Counts unchanged: no duplicates |
-| 9 | Disconnect the store | Disconnected; its data remains; Sync is no longer offered |
+| 9 | Disconnect the store | Disconnected; Sync is no longer offered. Its records leave the default lists and the dashboard; selecting the store in a list shows them |
 | 10 | Connect the demo store again | Same store becomes Connected |
 | 11 | *With Shopify credentials:* connect a development store | Consent screen, then back on Stores with a success message |
 | 12 | *With Shopify credentials:* cancel on the consent screen | Back on Stores with an error message |

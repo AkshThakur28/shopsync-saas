@@ -1,6 +1,8 @@
 import React from 'react';
-import { AlertCircle, Database, RefreshCw } from 'lucide-react';
+import { AlertCircle, Archive, Database, RefreshCw } from 'lucide-react';
 import { API_BASE_URL } from '../services/config';
+import type { ShopifyStore } from '../types';
+import { isStoreConnected } from '../utils/syncAvailability';
 
 export function TableSkeleton({ rows = 6, columns = 5 }: { rows?: number; columns?: number }) {
   return (
@@ -99,6 +101,30 @@ export function ErrorState({ message, onRetry, onSwitchToSample }: ErrorStatePro
           </button>
         )}
       </div>
+    </div>
+  );
+}
+
+/** Shown when the selected store is disconnected and its kept records are displayed. */
+export function DisconnectedStoreNotice({
+  stores,
+  storeId,
+}: {
+  stores: ShopifyStore[] | null;
+  storeId: string;
+}) {
+  const store = stores?.find((s) => s.id === storeId);
+  if (!store || isStoreConnected(store)) return null;
+  return (
+    <div
+      role="status"
+      className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700"
+    >
+      <Archive className="h-4 w-4 shrink-0 text-slate-500" aria-hidden="true" />
+      <span>
+        <span className="font-medium text-slate-900">{store.name}</span> is disconnected. These are
+        its historical records.
+      </span>
     </div>
   );
 }

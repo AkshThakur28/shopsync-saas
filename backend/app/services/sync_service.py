@@ -97,6 +97,10 @@ async def _sync_resource(
         items = await fetch()  # network first: no database connection is held
         async with db_session.async_session_factory() as session:
             await set_tenant_rls_context(session, tenant_id)
+            # Locked, so the store cannot be disconnected between this check and the writes.
+            store = await StoreRepository(session, tenant_id).get_for_update(store_id)
+            if not store or not store.is_active:
+                raise RuntimeError("The store was disconnected during synchronization.")
             repo = repository(session, tenant_id)
             for item in items:
                 await repo.upsert({**item, "store_id": store_id})

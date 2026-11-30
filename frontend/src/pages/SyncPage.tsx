@@ -3,6 +3,11 @@ import { RefreshCw, RotateCcw, Trash2 } from 'lucide-react';
 import { EmptyState, ErrorState, TableSkeleton } from '../components/DataStates';
 import { Modal } from '../components/Modal';
 import { StatusLabel } from '../components/StatusLabel';
+import {
+  ResourceSyncButton,
+  SyncAllButton,
+  SyncUnavailableNotice,
+} from '../components/SyncControls';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { useAsyncData } from '../hooks/useAsyncData';
@@ -15,6 +20,8 @@ import {
   formatNumber,
   formatRelativeTime,
 } from '../utils/format';
+import { storeLabel } from '../utils/stores';
+import { canSyncStore, getSyncAvailability } from '../utils/syncAvailability';
 
 export function SyncPage() {
   const { user, dataMode, setDataMode } = useAuth();
@@ -28,11 +35,30 @@ export function SyncPage() {
   const canClearHistory = user?.role === 'OWNER' || user?.role === 'ADMIN';
   const canSync = user?.role === 'OWNER' || user?.role === 'ADMIN';
 
-  const { data: stores } = useAsyncData(() => storesService.listStores(dataMode), [dataMode]);
+  const {
+    data: stores,
+    error: storesError,
+    reload: reloadStores,
+  } = useAsyncData(() => storesService.listStores(dataMode), [dataMode]);
   const { data, isLoading, error, reload } = useAsyncData(
     () => syncService.getSyncOverview(dataMode, selectedStoreId),
     [dataMode, selectedStoreId]
   );
+
+  // If the store list cannot be loaded its state is unknown: leave the controls to the
+  // backend, which validates every request.
+  const storesUnknown = Boolean(storesError) && !stores;
+  const syncAvailability = storesUnknown
+    ? { available: true, message: null }
+    : getSyncAvailability(stores, selectedStoreId);
+  const canRetryJob = (job: SyncJob) => storesUnknown || canSyncStore(stores, job.storeId);
+
+  // A store may be connected or disconnected in another tab.
+  useEffect(() => {
+    const onFocus = () => void reloadStores();
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [reloadStores]);
 
   // Live runs finish in the background, so refresh while any is still running.
   const hasRunningJob = dataMode === 'api' && Boolean(data?.history.some((j) => j.status === 'RUNNING'));
@@ -100,6 +126,7 @@ export function SyncPage() {
       }
     } catch (err) {
       setActiveActionKey(null);
+      void reloadStores();
       addToast({
         variant: 'error',
         title: 'Unable to trigger sync',
@@ -135,6 +162,7 @@ export function SyncPage() {
       }
     } catch (err) {
       setActiveActionKey(null);
+      void reloadStores();
       addToast({
         variant: 'error',
         title: 'Retry failed',
@@ -165,32 +193,32 @@ export function SyncPage() {
             <option value="ALL">All connected stores</option>
             {(stores || []).map((store) => (
               <option key={store.id} value={store.id}>
-                {store.name}
+                {storeLabel(store)}
               </option>
             ))}
           </select>
 
           {canSync && (
-            <button
-              type="button"
-              disabled={activeActionKey !== null}
+            <SyncAllButton
+              label={selectedStoreId === 'ALL' ? 'Sync all stores' : 'Sync selected store'}
+              available={syncAvailability.available}
+              busy={activeActionKey !== null}
+              spinning={activeActionKey !== null}
               onClick={() => runSync('ALL', selectedStoreId)}
-              className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-xs font-medium text-white transition-colors hover:bg-slate-800 disabled:opacity-60 whitespace-nowrap sm:w-auto sm:py-2"
-            >
-              <RefreshCw
-                className={`h-3.5 w-3.5 ${activeActionKey ? 'animate-spin' : ''}`}
-                aria-hidden="true"
-              />
-              {selectedStoreId === 'ALL' ? 'Sync all stores' : 'Sync selected store'}
-            </button>
+            />
           )}
         </div>
       </div>
 
+      {canSync && <SyncUnavailableNotice message={syncAvailability.message} />}
+
       {error ? (
         <ErrorState
           message={error}
-          onRetry={reload}
+          onRetry={() => {
+            void reloadStores();
+            void reload();
+          }}
           onSwitchToSample={dataMode === 'api' ? () => setDataMode('sample') : undefined}
         />
       ) : (
@@ -227,18 +255,13 @@ export function SyncPage() {
 
                   {canSync && (
                     <div className="mt-4 border-t border-slate-100 pt-3">
-                      <button
-                        type="button"
-                        disabled={activeActionKey !== null}
+                      <ResourceSyncButton
+                        label={`Sync ${label.toLowerCase()}`}
+                        available={syncAvailability.available}
+                        busy={activeActionKey !== null}
+                        spinning={isRunning}
                         onClick={() => runSync(res.resource, selectedStoreId)}
-                        className="inline-flex items-center gap-1.5 py-1 text-xs font-medium text-teal-800 hover:text-teal-900 disabled:opacity-50 sm:py-0"
-                      >
-                        <RefreshCw
-                          className={`h-3.5 w-3.5 ${isRunning ? 'animate-spin' : ''}`}
-                          aria-hidden="true"
-                        />
-                        Sync {label.toLowerCase()}
-                      </button>
+                      />
                     </div>
                   )}
                 </div>
@@ -276,8 +299,12 @@ export function SyncPage() {
                 icon={<RefreshCw className="h-5 w-5" />}
                 title="No synchronization runs recorded"
                 description="Run a manual sync to pull products, orders, and customers from your connected stores."
-                actionLabel={canSync ? 'Run first sync' : undefined}
-                onAction={canSync ? () => runSync('ALL', selectedStoreId) : undefined}
+                actionLabel={canSync && syncAvailability.available ? 'Run first sync' : undefined}
+                onAction={
+                  canSync && syncAvailability.available
+                    ? () => runSync('ALL', selectedStoreId)
+                    : undefined
+                }
               />
             ) : (
               <>
@@ -288,6 +315,7 @@ export function SyncPage() {
                       <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0">
                           <p className="font-semibold text-slate-900">{job.storeName}</p>
+                          {job.isHistorical && <StatusLabel status="HISTORICAL" />}
                           <p className="mt-0.5 font-mono text-[11px] text-slate-500">
                             {job.id} · {job.triggeredBy}
                           </p>
@@ -331,7 +359,7 @@ export function SyncPage() {
                         {job.retryable && canSync && (
                           <button
                             type="button"
-                            disabled={activeActionKey !== null}
+                            disabled={activeActionKey !== null || !canRetryJob(job)}
                             onClick={() => handleRetryJob(job)}
                             className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
                           >
@@ -365,6 +393,7 @@ export function SyncPage() {
                         <tr key={job.id} className="transition-colors hover:bg-slate-50/70">
                           <td className="px-4 py-3.5 align-top xl:px-5">
                             <p className="font-medium text-slate-900">{job.storeName}</p>
+                            {job.isHistorical && <StatusLabel status="HISTORICAL" />}
                             <p className="mt-0.5 font-mono text-[11px] text-slate-500">
                               {job.id} · {job.triggeredBy}
                             </p>
@@ -396,7 +425,7 @@ export function SyncPage() {
                             {job.retryable && canSync ? (
                               <button
                                 type="button"
-                                disabled={activeActionKey !== null}
+                                disabled={activeActionKey !== null || !canRetryJob(job)}
                                 onClick={() => handleRetryJob(job)}
                                 className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
                               >

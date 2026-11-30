@@ -16,6 +16,8 @@ import type {
   SyncResourceType,
 } from '../types';
 import { isRetryable, mapSyncStatus } from '../utils/sync';
+import { storeLabel } from '../utils/stores';
+import { isStoreConnected } from '../utils/syncAvailability';
 import { apiClient } from './api';
 import { fromShopifyFulfillment } from './orders.service';
 import { storesService } from './stores.service';
@@ -120,7 +122,8 @@ export const dashboardService = {
       if (latest === 'IN_PROGRESS') return { ...s, status: 'SYNCING' };
       return s;
     });
-    const storeNames = new Map(storesRes.map((s) => [s.id, s.name]));
+    const storeNames = new Map(storesRes.map((s) => [s.id, storeLabel(s)]));
+    const disconnectedIds = new Set(storesRes.filter((s) => !isStoreConnected(s)).map((s) => s.id));
 
     const recentOrders: Order[] = recentOrdersRes.map((o) => {
       const totalAmt = Number(o.total_price) || 0;
@@ -161,6 +164,7 @@ export const dashboardService = {
         triggeredBy: 'Manual Trigger',
         errorMessage: a.error_message,
         retryable: isRetryable(status),
+        isHistorical: disconnectedIds.has(a.store_id),
       };
     });
 

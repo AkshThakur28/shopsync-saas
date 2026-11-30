@@ -54,9 +54,9 @@ class DashboardService:
 
         return DashboardSummaryResponse(
             total_stores=await self.store_repo.count([ShopifyStore.is_active.is_(True)]),
-            total_products=await self.product_repo.count(),
-            total_orders=await self.order_repo.count(),
-            total_customers=await self.customer_repo.count(),
+            total_products=await self.product_repo.count([self.product_repo.store_filter()]),
+            total_orders=await self.order_repo.count([self.order_repo.store_filter()]),
+            total_customers=await self.customer_repo.count([self.customer_repo.store_filter()]),
             total_revenue=total_revenue,
             currency=currency,
             revenue_by_currency=[
@@ -67,7 +67,10 @@ class DashboardService:
                 for t, n in await self.product_repo.count_by_type()
             ],
             stores=store_summaries,
-            last_sync_time=max(last_completed.values(), default=None),
+            last_sync_time=max(
+                (last_completed[s.id] for s in stores if s.is_active and s.id in last_completed),
+                default=None,
+            ),
         )
 
     async def get_sales_trend(self, days: int) -> SalesTrendResponse:
@@ -90,7 +93,10 @@ class DashboardService:
 
     async def get_recent_orders(self, limit: int = 10) -> List[RecentOrderSummary]:
         orders = await self.order_repo.list(
-            skip=0, limit=limit, order_by=PLACED_AT_TEXT.desc()
+            skip=0,
+            limit=limit,
+            order_by=PLACED_AT_TEXT.desc(),
+            filters=[self.order_repo.store_filter()],
         )
         return [
             RecentOrderSummary(

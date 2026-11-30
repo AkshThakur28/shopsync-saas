@@ -17,7 +17,16 @@ from app.integrations.shopify.oauth import (
     validate_oauth_state,
     verify_shopify_hmac,
 )
-from app.models import Order, Product, ShopifyStore, SyncLog, SyncStatus, Tenant
+from app.models import (
+    Customer,
+    Order,
+    Product,
+    ShopifyStore,
+    SyncLog,
+    SyncResourceType,
+    SyncStatus,
+    Tenant,
+)
 from tests.conftest import test_async_session_factory as session_factory
 
 PASSWORD = "Password123!"
@@ -579,6 +588,202 @@ async def test_customer_amount_reports_its_currency(client: AsyncClient):
     await client.post(f"/api/v1/sync/stores/{store_id}", headers=owner["headers"])
     items = (await client.get("/api/v1/customers", headers=owner["headers"])).json()["items"]
     assert {i["currency"] for i in items} == {"USD"}
+
+
+# --- Connected and disconnected stores -------------------------------------------------------
+
+
+async def tenant_with_two_stores(client: AsyncClient, name: str) -> dict:
+    """Store A (demo, synced) stays connected; store B has history and is disconnected."""
+    owner = await register(client, name)
+    tenant_id = owner["tenant"]["id"]
+    owner["store_a"] = await connect_demo(client, owner)
+    await client.post(f"/api/v1/sync/stores/{owner['store_a']}", headers=owner["headers"])
+
+    now = datetime.now(timezone.utc)
+    async with session_factory() as session:
+        await set_tenant_rls_context(session, tenant_id)
+        store_b = ShopifyStore(
+            tenant_id=tenant_id,
+            shop_domain=SHOP,
+            access_token_encrypted="ciphertext",
+            scope="read_products",
+            is_active=True,
+        )
+        session.add(store_b)
+        await session.flush()
+        owned = {"tenant_id": tenant_id, "store_id": store_b.id}
+        session.add_all([
+            Product(**owned, shopify_product_id="b-p1", title="Old lamp", product_type="Archive"),
+            Order(
+                **owned,
+                shopify_order_id="b-o1",
+                order_number="#B1",
+                total_price=5000,
+                currency="EUR",
+                financial_status="PAID",
+                raw_data={"createdAt": now.strftime("%Y-%m-%dT%H:%M:%SZ")},
+            ),
+            Customer(**owned, shopify_customer_id="b-c1", email="old@example.com"),
+            SyncLog(
+                **owned,
+                resource_type=SyncResourceType.ALL,
+                status=SyncStatus.SUCCESS,
+                items_synced=3,
+                started_at=now + timedelta(minutes=1),
+                completed_at=now + timedelta(minutes=2),
+            ),
+        ])
+        owner["store_b"] = store_b.id
+        await session.commit()
+    return owner
+
+
+async def disconnect(client: AsyncClient, owner: dict, store_id: str) -> None:
+    resp = await client.delete(f"/api/v1/stores/{store_id}", headers=owner["headers"])
+    assert resp.status_code == 200
+
+
+async def get(client: AsyncClient, owner: dict, path: str) -> dict:
+    resp = await client.get(f"/api/v1{path}", headers=owner["headers"])
+    assert resp.status_code == 200, path
+    return resp.json()
+
+
+async def test_dashboard_excludes_disconnected_stores(client: AsyncClient):
+    owner = await tenant_with_two_stores(client, "TwoStores")
+    before = await get(client, owner, "/dashboard/summary")
+    assert (before["total_stores"], before["total_products"]) == (2, 4)
+    assert (before["total_orders"], before["total_customers"]) == (4, 3)
+
+    await disconnect(client, owner, owner["store_b"])
+    after = await get(client, owner, "/dashboard/summary")
+    assert (after["total_stores"], after["total_products"]) == (1, 3)
+    assert (after["total_orders"], after["total_customers"]) == (3, 2)
+    assert [r["currency"] for r in after["revenue_by_currency"]] == ["USD"]
+    assert "Archive" not in [t["product_type"] for t in after["products_by_type"]]
+    # Both stores stay listed, with their status
+    assert {s["id"]: s["is_active"] for s in after["stores"]} == {
+        owner["store_a"]: True,
+        owner["store_b"]: False,
+    }
+    # Store B's newer run no longer counts as the last synchronization
+    assert after["last_sync_time"] < before["last_sync_time"]
+
+    recent = await get(client, owner, "/dashboard/recent-orders")
+    assert "#B1" not in [o["order_number"] for o in recent]
+    trend = await get(client, owner, "/dashboard/sales-trend?days=7")
+    assert (trend["currency"], sum(p["orders"] for p in trend["points"])) == ("USD", 3)
+
+    await disconnect(client, owner, owner["store_a"])
+    empty = await get(client, owner, "/dashboard/summary")
+    assert (empty["total_stores"], empty["total_products"], empty["total_orders"]) == (0, 0, 0)
+    assert (float(empty["total_revenue"]), empty["last_sync_time"]) == (0.0, None)
+    trend = await get(client, owner, "/dashboard/sales-trend?days=7")
+    assert sum(p["orders"] for p in trend["points"]) == 0
+
+
+async def test_lists_hide_disconnected_stores_unless_selected(client: AsyncClient):
+    owner = await tenant_with_two_stores(client, "ListStores")
+    await disconnect(client, owner, owner["store_b"])
+    for path, connected_total in (("/products", 3), ("/orders", 3), ("/customers", 2)):
+        default = await get(client, owner, path)
+        assert default["total"] == connected_total, path
+        assert {i["store_id"] for i in default["items"]} == {owner["store_a"]}, path
+
+        historical = await get(client, owner, f"{path}?store_id={owner['store_b']}")
+        assert historical["total"] == 1, path
+        record = historical["items"][0]
+        assert record["store_id"] == owner["store_b"]
+        # A record that is addressed directly stays readable
+        assert (await get(client, owner, f"{path}/{record['id']}"))["id"] == record["id"]
+
+        # Combined with other filters
+        miss = await get(client, owner, f"{path}?store_id={owner['store_b']}&search=no-such-record")
+        assert miss["total"] == 0, path
+    # Searching does not bring hidden records back
+    assert (await get(client, owner, "/products?search=lamp"))["total"] == 0
+
+
+async def test_historical_filter_respects_tenant_isolation(client: AsyncClient):
+    owner = await tenant_with_two_stores(client, "IsolatedA")
+    other = await register(client, "IsolatedB")
+    await disconnect(client, owner, owner["store_b"])
+    for path in ("/products", "/orders", "/customers", "/sync/history"):
+        for store_id in (owner["store_a"], owner["store_b"]):
+            assert (await get(client, other, f"{path}?store_id={store_id}"))["total"] == 0
+
+
+async def test_disconnected_store_cannot_sync_and_keeps_its_history(client: AsyncClient):
+    owner = await tenant_with_two_stores(client, "NoSync")
+    await disconnect(client, owner, owner["store_b"])
+    for resource in ("ALL", "PRODUCTS", "ORDERS", "CUSTOMERS"):
+        resp = await client.post(
+            f"/api/v1/sync/stores/{owner['store_b']}",
+            headers=owner["headers"],
+            json={"resource_type": resource},
+        )
+        assert resp.status_code == 400
+    history = await get(client, owner, f"/sync/history?store_id={owner['store_b']}")
+    assert [h["items_synced"] for h in history["items"]] == [3]
+    assert (await get(client, owner, "/sync/history"))["total"] == 5
+    # The connected store is unaffected
+    resp = await client.post(f"/api/v1/sync/stores/{owner['store_a']}", headers=owner["headers"])
+    assert resp.status_code == 202
+
+
+async def test_disconnecting_during_a_sync_stops_it_from_writing(client: AsyncClient):
+    owner = await register(client, "MidSync")
+    store_id = await connect_demo(client, owner)
+
+    async def disconnect_then_return_products(self):
+        await disconnect(client, owner, store_id)
+        return [{"shopify_product_id": "late", "title": "Too late"}]
+
+    with patch(f"{CLIENT}.fetch_all_products", disconnect_then_return_products):
+        await client.post(
+            f"/api/v1/sync/stores/{store_id}",
+            headers=owner["headers"],
+            json={"resource_type": "PRODUCTS"},
+        )
+    run = await get(client, owner, f"/sync/stores/{store_id}/status")
+    assert run["status"] == "FAILED"
+    assert "disconnected" in run["error_message"]
+    assert (await get(client, owner, f"/products?store_id={store_id}"))["total"] == 0
+
+
+async def test_reconnecting_reuses_the_store_and_restores_its_records(
+    client: AsyncClient, shopify_app
+):
+    owner = await tenant_with_two_stores(client, "Reconnect")
+    await disconnect(client, owner, owner["store_b"])
+    state = await start_oauth(client, owner["headers"])
+    with patch(
+        "app.api.routes.stores.exchange_code_for_token",
+        return_value={"access_token": "shpat_synthetic", "scope": "read_products"},
+    ):
+        resp = await callback(client, shop=SHOP, code="abc", state=state)
+    assert redirect_query(resp) == {"shopify_status": "connected", "shop": SHOP}
+
+    stores = (await client.get("/api/v1/stores", headers=owner["headers"])).json()
+    assert len(stores) == 2
+    store_b = next(s for s in stores if s["shop_domain"] == SHOP)
+    assert (store_b["id"], store_b["is_active"]) == (owner["store_b"], True)
+    assert store_b["orders_count"] == 1
+    summary = await get(client, owner, "/dashboard/summary")
+    assert (summary["total_stores"], summary["total_orders"]) == (2, 4)
+
+    # Synchronizing the same records again updates them instead of duplicating them
+    rows = [{"shopify_product_id": "b-p1", "title": "Renamed lamp"}]
+    with patch(f"{CLIENT}.fetch_all_products", return_value=rows):
+        resp = await client.post(
+            f"/api/v1/sync/stores/{owner['store_b']}",
+            headers=owner["headers"],
+            json={"resource_type": "PRODUCTS"},
+        )
+    assert resp.status_code == 202
+    products = await get(client, owner, f"/products?store_id={owner['store_b']}")
+    assert [p["title"] for p in products["items"]] == ["Renamed lamp"]
 
 
 # --- Configuration -------------------------------------------------------------------------

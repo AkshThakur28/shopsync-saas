@@ -34,6 +34,7 @@ const TONE_MAP: Record<string, { label: string; tone: StatusTone }> = {
 
   SUCCEEDED: { label: 'Succeeded', tone: 'success' },
   RUNNING: { label: 'Running', tone: 'running' },
+  HISTORICAL: { label: 'Historical', tone: 'neutral' },
   FAILED: { label: 'Failed', tone: 'danger' },
 
   INVITED: { label: 'Invited', tone: 'warning' },

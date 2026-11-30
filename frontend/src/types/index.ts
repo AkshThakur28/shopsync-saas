@@ -189,6 +189,8 @@ export interface SyncJob {
   triggeredBy: string;
   errorMessage: string | null;
   retryable: boolean;
+  /** The run belongs to a store that is now disconnected. */
+  isHistorical?: boolean;
 }
 
 export interface TeamMember {

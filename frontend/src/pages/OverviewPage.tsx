@@ -21,6 +21,7 @@ import {
 import { ConnectShopifyModal } from '../components/ConnectShopifyModal';
 import { EmptyState, ErrorState } from '../components/DataStates';
 import { StatusLabel } from '../components/StatusLabel';
+import { SyncUnavailableNotice } from '../components/SyncControls';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { useAsyncData } from '../hooks/useAsyncData';
@@ -34,6 +35,7 @@ import {
   formatRelativeTime,
 } from '../utils/format';
 import { getRoleCapabilities } from '../utils/permissions';
+import { getSyncAvailability } from '../utils/syncAvailability';
 
 function ChangeBadge({ value }: { value: number | null }) {
   if (value === null) return null;
@@ -58,6 +60,8 @@ export function OverviewPage() {
     () => dashboardService.getOverview(dataMode, range),
     [dataMode, range, business?.id]
   );
+
+  const syncAvailability = getSyncAvailability(data?.stores ?? null);
 
   const handleQuickSyncAll = async () => {
     setIsSyncingAll(true);
@@ -86,6 +90,7 @@ export function OverviewPage() {
       }
     } catch (err) {
       setIsSyncingAll(false);
+      void reload();
       addToast({
         variant: 'error',
         title: 'Sync failed to start',
@@ -132,8 +137,8 @@ export function OverviewPage() {
             <button
               type="button"
               onClick={handleQuickSyncAll}
-              disabled={isSyncingAll}
-              className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-60 whitespace-nowrap sm:flex-none"
+              disabled={isSyncingAll || !syncAvailability.available}
+              className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 transition-colors enabled:hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60 whitespace-nowrap sm:flex-none"
             >
               <RefreshCw
                 className={`h-3.5 w-3.5 ${isSyncingAll ? 'animate-spin text-teal-700' : 'text-slate-500'}`}
@@ -154,6 +159,8 @@ export function OverviewPage() {
           )}
         </div>
       </div>
+
+      {capabilities.canTriggerSync && <SyncUnavailableNotice message={syncAvailability.message} />}
 
       {/* KPI Strip — 4-Column Single-Elevation Bar */}
       <section aria-label="Workspace key metrics">
@@ -528,7 +535,10 @@ export function OverviewPage() {
             {(data?.recentSyncJobs || []).map((job) => (
               <div key={job.id} className="space-y-1.5 px-4 py-3.5 text-xs">
                 <div className="flex items-start justify-between gap-2">
-                  <p className="font-medium text-slate-900">{job.storeName}</p>
+                  <div>
+                    <p className="font-medium text-slate-900">{job.storeName}</p>
+                    {job.isHistorical && <StatusLabel status="HISTORICAL" />}
+                  </div>
                   <StatusLabel status={job.status} />
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-2 text-slate-500">
@@ -563,6 +573,7 @@ export function OverviewPage() {
                   <tr key={job.id} className="transition-colors hover:bg-slate-50/70">
                     <td className="px-4 py-3 xl:px-5">
                       <p className="font-medium text-slate-900">{job.storeName}</p>
+                      {job.isHistorical && <StatusLabel status="HISTORICAL" />}
                       <p className="mt-0.5 text-[11px] text-slate-400 xl:hidden">
                         {formatRelativeTime(job.completedAt || job.startedAt)}
                       </p>

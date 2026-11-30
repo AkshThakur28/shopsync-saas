@@ -1,13 +1,18 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Search, Users } from 'lucide-react';
-import { EmptyState, ErrorState, TableSkeleton } from '../components/DataStates';
+import {
+  DisconnectedStoreNotice,
+  EmptyState,
+  ErrorState,
+  TableSkeleton,
+} from '../components/DataStates';
 import { Pagination } from '../components/Pagination';
 import { useAuth } from '../context/AuthContext';
 import { useAsyncData } from '../hooks/useAsyncData';
 import { customersService } from '../services/customers.service';
 import { storesService } from '../services/stores.service';
-import { withStoreName } from '../utils/stores';
+import { storeLabel, withStoreName } from '../utils/stores';
 import {
   formatDateShort,
   formatMoney,
@@ -99,10 +104,10 @@ export function CustomersPage() {
             aria-label="Filter customers by store"
             className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-xs font-medium text-slate-700 focus:border-teal-600 focus:outline-none sm:w-auto sm:py-2"
           >
-            <option value="ALL">All stores</option>
+            <option value="ALL">All connected stores</option>
             {(stores || []).map((s) => (
               <option key={s.id} value={s.id}>
-                {s.name}
+                {storeLabel(s)}
               </option>
             ))}
           </select>
@@ -136,6 +141,8 @@ export function CustomersPage() {
           ))}
         </div>
       </div>
+
+      <DisconnectedStoreNotice stores={stores} storeId={storeId} />
 
       {error ? (
         <ErrorState

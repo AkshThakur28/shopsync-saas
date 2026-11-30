@@ -19,10 +19,10 @@ class ProductRepository(TenantScopedRepository[Product]):
         return res.scalars().first()
 
     async def count_by_type(self, limit: int = 5) -> List[Tuple[Optional[str], int]]:
-        """Largest product types with their product counts."""
+        """Largest product types of connected stores, with their product counts."""
         stmt = (
             select(Product.product_type, func.count(Product.id))
-            .where(Product.tenant_id == self.tenant_id)
+            .where(Product.tenant_id == self.tenant_id, self.store_filter())
             .group_by(Product.product_type)
             .order_by(func.count(Product.id).desc(), Product.product_type)
             .limit(limit)
